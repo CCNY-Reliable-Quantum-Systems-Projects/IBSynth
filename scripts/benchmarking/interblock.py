@@ -1,0 +1,188 @@
+import os
+import time
+import glob
+import torch
+import time
+import datetime
+import pandas as pd
+
+from bqskit.ir import Circuit, CircuitPoint
+from bqskit.ir.gates import CNOTGate
+from bqskit.compiler import Compiler
+from bqskit.passes import (
+    QuickPartitioner,
+    ForEachBlockPass,
+    QSearchSynthesisPass,
+    WidthPredicate,
+    IfThenElsePass,
+    NOOPPass,
+)
+
+from IBSynth.interblock.core import interblock
+from IBSynth.interblock.selectiveforeach import SelectiveForEachBlockPass
+from IBSynth.utils.benchmarking import count_large_gates
+from IBSynth.interblock.inclusion import (
+    gen_incl_point_func,
+    inclusion_function_even,
+    inclusion_function_odd,
+    inclusion_all,
+    inclusion_none,
+)
+
+device_name = "cuda" if torch.cuda.is_available() else "cpu"
+device = torch.device(device_name)
+
+
+def calculate_error(error1, error2):
+    return 1 - ((1 - error1) * (1 - error2))
+
+
+if __name__ == "__main__":
+    bench_circ_dir = "data/benchmark_circuits/trans/benchmarks_official"
+
+    date = datetime.datetime.now().strftime("%Y%m%d")
+
+    # CSV Saving
+    save_csv_name = f"{date}_interblock_v2_repeated_no_unfolding_10_perc_stopping_inclusive_targ_func.csv"
+    save_csv_dir = "data/benchmark_circuits/"
+
+    circuit_locs = glob.glob(os.path.join(bench_circ_dir, "*.qasm"))
+
+    data = []
+
+    allowed_error = 1e-3
+
+    num_rounds = 1
+    num_passes = 15
+
+    print(circuit_locs)
+    for circuit_loc in sorted(circuit_locs):
+        data_rounds = []
+        for x in range(num_rounds):
+            circuit = Circuit.from_file(circuit_loc)
+            total_errors = []
+            total_error = 0.0
+
+            total_qsearch_time = 0.0
+            total_interblock_time = 0.0
+            total_time = 0.0
+            run_results = [circuit.gate_counts[CNOTGate()]]
+            # Prevent uneccesary runs
+            keep_running = True
+            pass_count = 0
+            timings = []
+            circuit_name = circuit_loc.split(".")[0].split("/")[-1]
+
+            out_interblock_circuit = circuit.copy()
+            out_interblock_circuit.set_params(circuit.params)
+
+            num_interblocks = []
+            num_frames_used = []
+
+            with Compiler() as compiler:
+
+                stime = time.time()
+                print("Reg Run Started")
+                parted_circuit, pass_data = compiler.compile(
+                    out_interblock_circuit,
+                    [
+                        QuickPartitioner(),
+                        ForEachBlockPass(
+                            [QSearchSynthesisPass()],
+                            replace_filter="less-than-multi",
+                        ),
+                    ],
+                    request_data=True,
+                )
+                total_error = calculate_error(total_error, pass_data.error)
+                total_errors.append(total_error)
+                qsearch_time = time.time() - stime
+                total_qsearch_time += qsearch_time
+                total_time += qsearch_time
+                run_results.append(count_large_gates(parted_circuit))
+
+            incl_func = inclusion_all
+
+            # Keep Running while returns
+            print("Circuit:", circuit_name)
+            while keep_running and pass_count < num_passes:
+                # with Compiler() as compiler:
+
+                print("Interblock Started")
+                stime = time.time()
+                parted_circuit, interblock_error, points_used, interblock_count = (
+                    interblock(
+                        parted_circuit=parted_circuit,
+                        inclusion_function=incl_func,
+                        return_error=True,
+                        # success_threshold=1e-10
+                    )
+                )
+                interblock_time = time.time() - stime
+                total_interblock_time += interblock_time
+                total_time += interblock_time
+                timings.append(interblock_time)
+                num_interblocks.append(interblock_count)
+                num_frames_used.append(len(points_used))
+
+                total_error = calculate_error(total_error, interblock_error)
+                total_errors.append(total_error)
+
+                pass_1_res = count_large_gates(parted_circuit)
+                print("Interblock Res:", pass_1_res)
+                if run_results[-1] - pass_1_res < run_results[-1] * 0.01:  # cnots
+                    # if run_results[-1] - pass_1_res < 10:
+                    keep_running = False
+
+                if total_error > allowed_error:
+                    keep_running = False
+
+                run_results.append(pass_1_res)
+                pass_count += 1
+
+                incl_func = gen_incl_point_func(points_used)
+
+            curr_run_data = {
+                "circuit_loc": circuit_loc.split(".")[0].split("/")[-1],
+                "org_gate_counts": count_large_gates(circuit),
+                # "pass_1_results": pass_1_res,
+                # "pass_2_results": pass_2_res,
+                "gate_counts": run_results,
+                "final_count": run_results[-1],
+                "total_fullpass_time": total_qsearch_time,
+                "total_interblock_time": total_interblock_time,
+                "total_time": total_time,
+                "timings": timings,
+                "total_errors": total_errors,
+                "Final_error": total_errors[-1],
+                "Interblocks_used": num_interblocks,
+                "frames_used": num_frames_used,
+            }
+            if num_rounds > 1:
+                data_rounds.append(curr_run_data)
+            else:
+                data.append(curr_run_data)
+
+        if num_rounds > 1:
+            curr_run_data = {
+                "circuit_loc": circuit_loc.split(".")[0].split("/")[-1],
+                "org_gate_counts": circuit.gate_counts[CNOTGate()],
+                "avg_res_counts": sum([x["gate_counts"][-1] for x in data_rounds])
+                / num_rounds,
+                "avg_time": sum([x["total_time"] for x in data_rounds]) / num_rounds,
+                "avg_fullpass_time": sum(
+                    [x["total_fullpass_time"] for x in data_rounds]
+                )
+                / num_rounds,
+                "avg_interblock_time": sum(
+                    [x["total_interblock_time"] for x in data_rounds]
+                )
+                / num_rounds,
+                "avg_errors": sum([x["total_errors"][-1] for x in data_rounds])
+                / num_rounds,
+                "data_rounds_full_data": data_rounds,
+            }
+            data.append(curr_run_data)
+
+        df = pd.DataFrame(data=data)
+        df.to_csv(os.path.join(save_csv_dir, save_csv_name), index=False)

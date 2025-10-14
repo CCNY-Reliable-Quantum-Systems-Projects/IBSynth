@@ -1,0 +1,7 @@
+data/*
+models/autoencoder/*
+models/classifier/*
+
+IBSynth.egg-info
+
+pycache
