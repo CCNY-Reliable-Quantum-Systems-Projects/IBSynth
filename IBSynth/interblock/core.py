@@ -13,10 +13,12 @@ from bqskit.passes import (
 
 from IBSynth.interblock.frame import resolve_all_frames, construct_frames_parallel
 from IBSynth.ml.NNforeach import NNForEachBlockPass
-
+from IBSynth.utils.benchmarking import count_large_gates
 import asyncio
 import time
 
+def calculate_error(error1, error2):
+    return 1 - ((1 - error1) * (1 - error2))
 
 def interblock(
     parted_circuit: Circuit,
@@ -25,10 +27,12 @@ def interblock(
     return_error=True,
     workflow=[
         ForEachBlockPass(
-            IfThenElsePass(WidthPredicate(3), NOOPPass(), QSearchSynthesisPass()),
+            IfThenElsePass(WidthPredicate(3), NOOPPass(), QSearchSynthesisPass(success_threshold=1E-8)),
             replace_filter="less-than-multi",
         )
     ],
+    current_error: float = 0.0,
+    error_bound: float = 1E-3
 ):
     """
     Run an interblock pass over an already partitioned bqskit Circuit, returning an optimized Circuit.
@@ -175,6 +179,39 @@ def interblock(
     print("Compiled blocks:", len([op for op in temp_synth_circ]))
     compiler_time = time.time() - stime
 
+    # Analyze error
+    interblock_errors = []
+    optimizaiton_res = []
+    locations_in_lists = []
+    for i in range(len(interblocks_points)):
+        interblock_points = interblocks_points[i]
+        if interblock_points is None:
+            continue
+        for j in range(len(interblock_points)):
+            interblock_point = interblock_points[j]
+            if interblock_point is None:
+                continue
+            org_interblock = original_interblocks[i][j]
+            synth_interblock = temp_synth_circ.get_operation(interblock_point)
+            interblock_errors.append(org_interblock.get_unitary().get_distance_from(synth_interblock.get_unitary()))
+
+            optimizaiton_res.append(count_large_gates(org_interblock) - count_large_gates(synth_interblock))
+
+            locations_in_lists.append((i, j))
+    
+    curr_round_error = 0.0
+    dont_continue = False
+    for i, (diff, error, location_in_lists) in enumerate(sorted(zip(optimizaiton_res, interblock_errors, locations_in_lists), reverse=True)):
+        curr_round_error += error
+        theoretical_error = calculate_error(current_error, curr_round_error)
+        print(f"({theoretical_error}, {diff})", end=" ")
+        if theoretical_error > error_bound:
+            interblocks_points[location_in_lists[0]][location_in_lists[1]] = None
+            original_interblocks[location_in_lists[0]][location_in_lists[1]] = None
+            dont_continue = True
+
+
+
     stime = time.time()
     points_used = []
     errors = []
@@ -247,11 +284,11 @@ def interblock(
     print(f"Time to Compile frames: {compiler_time}")
     print(f"Time to construct circuit: {construction_time}")
     if return_error:
-        return final_circuit, sum(errors), points_used, num_interblocks
+        return final_circuit, sum(errors), points_used, num_interblocks, dont_continue
     else:
-        return final_circuit, points_used, num_interblocks
+        return final_circuit, points_used, num_interblocks, dont_continue
 
-
+from IBSynth.ml.NNforeach import inference
 def interblock_ml(
     parted_circuit: Circuit,
     inclusion_function,
@@ -266,6 +303,8 @@ def interblock_ml(
             replace_filter="less-than-multi",
         )
     ],
+    current_error: float = 0.0,
+    error_bound: float = 1E-3
 ) -> Circuit:
     """
     Run an interblock pass over an already partitioned bqskit Circuit, returning an optimized Circuit.
@@ -278,6 +317,37 @@ def interblock_ml(
     print("Construct frames")
     stime = time.time()
     frames = asyncio.run(construct_frames_parallel(parted_circuit, target_points))
+
+    # interblocks = []
+    # for frame in frames:
+    #     frame_circuit = frame.circuit.copy()
+    #     frame_circuit.set_params(frame.circuit.params)
+    #     for interblock_region in frame.interblock_regions:
+    #         point = frame_circuit.fold(interblock_region)
+    #         interblock = frame_circuit.get_operation(point)
+    #         interblock_subcirc = interblock.gate._circuit.copy()
+    #         interblock_subcirc.set_params(interblock.params)
+    #         interblock_subcirc.unfold_all()
+    #         interblocks.append(interblock_subcirc)
+    #         frame_circuit.unfold_all()
+    
+    # decisions = inference(interblocks, model=model, autoencoder=autoencoder, scaler_loc=scaler_loc)
+    # print(f"Pre ml filtering frames: {len(frames)}")
+    # for frame in frames:
+    #     new_regions = []
+    #     new_scores = []
+    #     for i in range(len(frame.interblock_regions)):
+    #         decision = decisions.pop(0)
+
+    #         if decision == 1:
+    #             new_regions.append(frame.interblock_regions[i])
+    #             new_scores.append(frame.interblock_scores[i])
+        
+    #     frame.interblock_regions = new_regions
+    #     frame.interblock_scores = new_scores
+    
+    # frames = [frame for frame in frames if len(frame.interblock_regions) > 0]
+    # print(f"Post ml filtering frames: {len(frames)}")
     # frames = construct_frames(parted_circuit, target_points)
     # print("Finished constructing frames in", time.time() - stime)
     cfp_time = time.time() - stime
@@ -410,7 +480,7 @@ def interblock_ml(
         temp_circ,
         [
             NNForEachBlockPass(
-                IfThenElsePass(WidthPredicate(3), NOOPPass(), QSearchSynthesisPass()),
+                IfThenElsePass(WidthPredicate(3), NOOPPass(), QSearchSynthesisPass(success_threshold=1E-8)),
                 model=model,
                 autoencoder=autoencoder,
                 scaler_loc=scaler_loc,
@@ -422,6 +492,40 @@ def interblock_ml(
     num_interblocks = len([op for op in temp_synth_circ])
     print("Compiled blocks:", len([op for op in temp_synth_circ]))
     compiler_time = time.time() - stime
+
+
+    # Analyze error
+    interblock_errors = []
+    optimizaiton_res = []
+    locations_in_lists = []
+    for i in range(len(interblocks_points)):
+        interblock_points = interblocks_points[i]
+        if interblock_points is None:
+            continue
+
+        for j in range(len(interblock_points)):
+            interblock_point = interblock_points[j]
+            if interblock_point is None:
+                continue
+            org_interblock = original_interblocks[i][j]
+            synth_interblock = temp_synth_circ.get_operation(interblock_point)
+            interblock_errors.append(org_interblock.get_unitary().get_distance_from(synth_interblock.get_unitary()))
+
+            optimizaiton_res.append(count_large_gates(org_interblock) - count_large_gates(synth_interblock))
+
+            locations_in_lists.append((i, j))
+    
+    curr_round_error = 0.0
+    dont_continue = False
+    for i, (diff, error, location_in_lists) in enumerate(sorted(zip(optimizaiton_res, interblock_errors, locations_in_lists), reverse=True)):
+        curr_round_error += error
+        theoretical_error = calculate_error(current_error, curr_round_error)
+        print(f"({theoretical_error}, {diff})", end=" ")
+        if theoretical_error > error_bound:
+            interblocks_points[location_in_lists[0]][location_in_lists[1]] = None
+            original_interblocks[location_in_lists[0]][location_in_lists[1]] = None
+            dont_continue = True
+
 
     stime = time.time()
     points_used = []
@@ -495,9 +599,9 @@ def interblock_ml(
     print(f"Time to Compile frames: {compiler_time}")
     print(f"Time to construct circuit: {construction_time}")
     if return_error:
-        return final_circuit, sum(errors), points_used, num_interblocks
+        return final_circuit, sum(errors), points_used, num_interblocks, dont_continue
     else:
-        return final_circuit, points_used, num_interblocks
+        return final_circuit, points_used, num_interblocks, dont_continue
 
 
 def _count_gates_in_block(block_op: Operation) -> int:

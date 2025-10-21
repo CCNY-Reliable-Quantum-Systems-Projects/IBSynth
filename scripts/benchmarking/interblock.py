@@ -38,19 +38,19 @@ def calculate_error(error1, error2):
 
 
 if __name__ == "__main__":
-    bench_circ_dir = "data/benchmark_circuits/trans/benchmarks_official"
+    bench_circ_dir = "data/benchmark_circuits"
 
     date = datetime.datetime.now().strftime("%Y%m%d")
 
     # CSV Saving
-    save_csv_name = f"{date}_interblock_v2_repeated_no_unfolding_10_perc_stopping_inclusive_targ_func.csv"
-    save_csv_dir = "data/benchmark_circuits/"
+    save_csv_name = f"{date}_1E-5_1E-8.csv"
+    save_csv_dir = "data/csvs/interblock/"
 
     circuit_locs = glob.glob(os.path.join(bench_circ_dir, "*.qasm"))
 
     data = []
 
-    allowed_error = 1e-3
+    allowed_error = 1e-5
 
     num_rounds = 1
     num_passes = 15
@@ -88,8 +88,9 @@ if __name__ == "__main__":
                     [
                         QuickPartitioner(),
                         ForEachBlockPass(
-                            [QSearchSynthesisPass()],
+                            [QSearchSynthesisPass(success_threshold=1E-8)],
                             replace_filter="less-than-multi",
+                            calculate_error_bound=True
                         ),
                     ],
                     request_data=True,
@@ -100,8 +101,12 @@ if __name__ == "__main__":
                 total_qsearch_time += qsearch_time
                 total_time += qsearch_time
                 run_results.append(count_large_gates(parted_circuit))
+                
 
             incl_func = inclusion_all
+
+            if total_error > allowed_error:
+                keep_running = False
 
             # Keep Running while returns
             print("Circuit:", circuit_name)
@@ -110,11 +115,13 @@ if __name__ == "__main__":
 
                 print("Interblock Started")
                 stime = time.time()
-                parted_circuit, interblock_error, points_used, interblock_count = (
+                parted_circuit, interblock_error, points_used, interblock_count, dont_continue = (
                     interblock(
                         parted_circuit=parted_circuit,
                         inclusion_function=incl_func,
                         return_error=True,
+                        current_error=total_error,
+                        error_bound=allowed_error
                         # success_threshold=1e-10
                     )
                 )
@@ -134,7 +141,7 @@ if __name__ == "__main__":
                     # if run_results[-1] - pass_1_res < 10:
                     keep_running = False
 
-                if total_error > allowed_error:
+                if total_error > allowed_error or dont_continue:
                     keep_running = False
 
                 run_results.append(pass_1_res)

@@ -492,7 +492,7 @@ async def construct_frames_parallel(
         results = pool.map(process_target_point, tasks)
 
     # Filter out the None results for points that didn't generate a frame
-    interblock_frames = [frame for frame in results if frame is not None]
+    interblock_frames = [frame for frame in results if frame is not None and len(frame.interblock_regions) > 0]
 
     return interblock_frames
 

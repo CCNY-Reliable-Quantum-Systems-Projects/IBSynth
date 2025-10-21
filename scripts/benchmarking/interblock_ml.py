@@ -39,7 +39,7 @@ def calculate_error(error1, error2):
 if __name__ == "__main__":
     date = datetime.datetime.now().strftime("%Y%m%d")
 
-    bench_circ_dir = "data/benchmark_circuits/trans/benchmarks_official"
+    bench_circ_dir = "data/benchmark_circuits"
 
     circuit_locs = glob.glob(os.path.join(bench_circ_dir, "*.qasm"))
 
@@ -47,7 +47,7 @@ if __name__ == "__main__":
     data = []
 
     # Set Error threshold allowed
-    allowed_error = 1e-3
+    allowed_error = 1e-5
 
     # ROUNDS // PASSES
     num_rounds = 1
@@ -58,22 +58,18 @@ if __name__ == "__main__":
     AE_NUM_QUBITS = 3
     AE_LATENT_DIM = 32
     AE_NERF_DIM = 4
-    AE_HIDDEN_DIMS = [1024, 512, 256]
+    AE_HIDDEN_DIMS = [1024, 512, 512, 256, 256, 128]
 
     # Classifier Config
     CLASSIFIER_HIDDEN_DIMS = [256, 128, 128, 64, 64, 32, 16, 8, 4]
 
     # Training Config
-    LEARNING_RATE = 1e-4
-    BATCH_SIZE = 128
-    NUM_EPOCHS = 100
-    CSV_PATH = "data/dataset_multi/data.csv"  # Path to your data CSV
     AUTOENCODER_WEIGHTS_PATH = (
-        "unitary_autoencoder.pth"  # Path to your saved autoencoder
+        "models/autoencoder/unitary_autoencoder.pth"  # Path to your saved autoencoder
     )
 
-    model_name = "binary_classifier1"
-    scaler_loc = "binary_classifier1.joblib"
+    model_name = "binary_classifier"
+    scaler_loc = "models/classifier/binary_classifier.joblib"
 
     # You need to know the size of the 'other_features' from get_block_fv
     # Let's assume it returns a vector of size 1
@@ -95,11 +91,11 @@ if __name__ == "__main__":
         input_dim=CLASSIFIER_INPUT_DIM, hidden_dims=CLASSIFIER_HIDDEN_DIMS
     ).to(device)
 
-    classifier.load_state_dict(torch.load(model_name + ".pth", map_location=device))
+    classifier.load_state_dict(torch.load("models/classifier/" + model_name + ".pth", map_location=device))
 
     # CSV Saving
-    save_csv_name = f"{date}_interblock_v2.1_ml_repeated_stopping_1perc_inclusive_targ_func_{model_name}.csv"
-    save_csv_dir = "data/benchmark_circuits/"
+    save_csv_name = f"{date}_1E-5_1E-8_{model_name}.csv"
+    save_csv_dir = "data/csvs/interblock_ml"
 
     print(circuit_locs)
     for circuit_loc in sorted(circuit_locs):
@@ -135,7 +131,7 @@ if __name__ == "__main__":
                         QuickPartitioner(),
                         NNForEachBlockPass(
                             IfThenElsePass(
-                                WidthPredicate(3), NOOPPass(), QSearchSynthesisPass()
+                                WidthPredicate(3), NOOPPass(), QSearchSynthesisPass(success_threshold=1E-8)
                             ),
                             # Model stuff
                             model=classifier,
@@ -152,61 +148,66 @@ if __name__ == "__main__":
                 total_qsearch_time += qsearch_time
                 total_error = calculate_error(total_error, pass_data.error)
                 run_results.append(count_large_gates(parted_circuit))
+                total_errors.append(total_error)
 
             # Keep Running while returns
             print("Circuit:", circuit_name)
             incl_func = inclusion_all
 
+            if total_error > allowed_error:
+                keep_running = False
+
             while keep_running and pass_count < num_passes:
-                with Compiler() as compiler:
+                stime = time.time()
+                print("Interblock Started")
+                (
+                    out_interblock_circuit,
+                    interblock_error,
+                    target_points_used,
+                    num_interblocks,
+                    dont_continue
+                ) = interblock_ml(
+                    parted_circuit=parted_circuit,
+                    inclusion_function=incl_func,
+                    model=classifier,
+                    autoencoder=autoencoder,
+                    scaler_loc=scaler_loc,
+                    # compiler=compiler,
+                    return_error=True,
+                    current_error=total_error,
+                    error_bound=allowed_error
+                    # use_cnn_encoder=False
+                    # success_threshold=1e-10
+                )
+                interblocks_counts.append(num_interblocks)
+                num_block_points.append(len(target_points_used))
+                interblock_time = time.time() - stime
+                total_interblock_time += interblock_time
+                timings.append(total_interblock_time + total_qsearch_time)
 
-                    stime = time.time()
-                    print("Interblock Started")
-                    (
-                        out_interblock_circuit,
-                        interblock_error,
-                        target_points_used,
-                        num_interblocks,
-                    ) = interblock_ml(
-                        parted_circuit=parted_circuit,
-                        inclusion_function=incl_func,
-                        model=classifier,
-                        encoder=autoencoder,
-                        scaler_loc=scaler_loc,
-                        # compiler=compiler,
-                        return_error=True,
-                        # use_cnn_encoder=False
-                        # success_threshold=1e-10
-                    )
-                    interblocks_counts.append(num_interblocks)
-                    num_block_points.append(len(target_points_used))
-                    interblock_time = time.time() - stime
-                    total_interblock_time += interblock_time
-                    timings.append(total_interblock_time + total_qsearch_time)
+                total_error = calculate_error(total_error, interblock_error)
+                total_errors.append(total_error)
 
-                    total_error = calculate_error(total_error, interblock_error)
-                    total_errors.append(total_error)
+                # out_interblock_circuit.unfold_all()
 
-                    # out_interblock_circuit.unfold_all()
+                pass_1_res = count_large_gates(out_interblock_circuit)
+                print("Interblock Res:", pass_1_res)
+                if run_results[-1] - pass_1_res < run_results[-1] * 0.01:  # cnots
+                    keep_running = False
 
-                    pass_1_res = count_large_gates(out_interblock_circuit)
-                    print("Interblock Res:", pass_1_res)
-                    if run_results[-1] - pass_1_res < run_results[-1] * 0.01:  # cnots
-                        keep_running = False
+                if total_error > allowed_error or dont_continue:
+                    keep_running = False
 
-                    if total_error > allowed_error:
-                        keep_running = False
+                run_results.append(pass_1_res)
+                pass_count += 1
 
-                    run_results.append(pass_1_res)
-                    pass_count += 1
+                if len(target_points_used) == 0:
+                    exit
 
-                    if len(target_points_used) == 0:
-                        exit
+                incl_func = make_point_inclusion(target_points_used)
 
-                    incl_func = make_point_inclusion(target_points_used)
-
-                    parted_circuit = out_interblock_circuit.copy()
-                    parted_circuit.set_params(out_interblock_circuit.params)
+                parted_circuit = out_interblock_circuit.copy()
+                parted_circuit.set_params(out_interblock_circuit.params)
 
             curr_run_data = {
                 "circuit_loc": circuit_loc.split(".")[0].split("/")[-1],

@@ -21,7 +21,7 @@ if __name__ == "__main__":
     AE_NUM_QUBITS = 3
     AE_LATENT_DIM = 32
     AE_NERF_DIM = 4
-    AE_HIDDEN_DIMS = [1024, 512, 256]
+    AE_HIDDEN_DIMS = [1024, 512, 512, 256, 256, 128]
 
     # Classifier Config
     CLASSIFIER_HIDDEN_DIMS = [256, 128, 128, 64, 64, 32, 16, 8, 4]
@@ -29,10 +29,10 @@ if __name__ == "__main__":
     # Training Config
     LEARNING_RATE = 1e-4
     BATCH_SIZE = 128
-    NUM_EPOCHS = 100
+    NUM_EPOCHS = 250
     CSV_PATH = "data/dataset_multi/data.csv"
-    AUTOENCODER_WEIGHTS_PATH = "unitary_autoencoder.pth"
-    CLASSIFIER_SAVE_PATH = "binary_classifier1.pth"
+    AUTOENCODER_WEIGHTS_PATH = "models/autoencoder/unitary_autoencoder1.pth"
+    CLASSIFIER_SAVE_PATH = "binary_classifier2.pth"
 
     OTHER_FEATURES_DIM = 1
     CLASSIFIER_INPUT_DIM = AE_LATENT_DIM + OTHER_FEATURES_DIM
@@ -63,7 +63,7 @@ if __name__ == "__main__":
 
     # --- 3. Prepare Data ---
     full_dataset = FVDataset3Qubit(
-        csv_location=CSV_PATH, nerf=nerf, encoder_model=encoder, num_perturbations=5
+        csv_location=CSV_PATH, nerf=nerf, encoder_model=encoder, num_perturbations=0
     )
 
     train_size = int(0.8 * len(full_dataset))
