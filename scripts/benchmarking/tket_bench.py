@@ -13,11 +13,11 @@ if __name__ == "__main__":
 
     date = datetime.datetime.now().strftime("%Y%m%d")
 
-    circuit_dir = "data/benchmark_circuits/trans/benchmarks_official"
+    circuit_dir = "data/benchmark_circuits"
     circuit_locs = glob.glob(os.path.join(circuit_dir, "*.qasm"))
 
-    csv_name = f"{date}_tket_benchmarking2.csv"
-    csv_dir = "data/benchmark_circuits"
+    csv_name = f"{date}_tket_benchmarking.csv"
+    csv_dir = "data/csvs/tket"
 
     data = []
 
@@ -35,7 +35,7 @@ if __name__ == "__main__":
         opt_count = circuit.n_2qb_gates()
         print("End Count:", opt_count)
 
-        circuit_to_qasm(circuit, f"data/benchmark_circuits/tket/{circuit_name}.qasm")
+        circuit_to_qasm(circuit, f"data/tket/{circuit_name}.qasm")
 
         circ_data = {
             "circ_name": circuit_name,

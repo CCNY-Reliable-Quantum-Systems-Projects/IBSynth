@@ -52,7 +52,7 @@ if __name__ == "__main__":
 
             errors.append(org_block.get_unitary().get_distance_from(syn_block.get_unitary()))
 
-        sorted_tuple = sorted(zip(block_diffs, synth_counts, org_counts, errors, block_idxs), reverse=True)
+        sorted_tuple = sorted(zip(block_diffs, synth_counts, org_counts, errors, block_idxs), key=lambda x: x[0], reverse=True)
 
         cumm_error = 0.0
         total_count = 0

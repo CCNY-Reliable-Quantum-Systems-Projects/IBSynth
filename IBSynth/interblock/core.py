@@ -9,6 +9,7 @@ from bqskit.passes import (
     IfThenElsePass,
     ForEachBlockPass,
     WidthPredicate,
+    SetRandomSeedPass
 )
 
 from IBSynth.interblock.frame import resolve_all_frames, construct_frames_parallel
@@ -26,8 +27,11 @@ def interblock(
     compiler=None,
     return_error=True,
     workflow=[
+        SetRandomSeedPass(0),
         ForEachBlockPass(
-            IfThenElsePass(WidthPredicate(3), NOOPPass(), QSearchSynthesisPass(success_threshold=1E-8)),
+            [
+                IfThenElsePass(WidthPredicate(2), NOOPPass(), QSearchSynthesisPass(success_threshold=1E-8))
+            ],
             replace_filter="less-than-multi",
         )
     ],
@@ -201,10 +205,10 @@ def interblock(
     
     curr_round_error = 0.0
     dont_continue = False
-    for i, (diff, error, location_in_lists) in enumerate(sorted(zip(optimizaiton_res, interblock_errors, locations_in_lists), reverse=True)):
+    for i, (diff, error, location_in_lists) in enumerate(sorted(zip(optimizaiton_res, interblock_errors, locations_in_lists), key=lambda x: x[0], reverse=True)):
         curr_round_error += error
         theoretical_error = calculate_error(current_error, curr_round_error)
-        print(f"({theoretical_error}, {diff})", end=" ")
+        # print(f"({theoretical_error}, {diff})", end=" ")
         if theoretical_error > error_bound:
             interblocks_points[location_in_lists[0]][location_in_lists[1]] = None
             original_interblocks[location_in_lists[0]][location_in_lists[1]] = None
@@ -233,13 +237,13 @@ def interblock(
                     org_frame_interblocks = original_interblocks[target_point_idx]
 
                     for i, interblock_point in enumerate(interblock_points):
-                        print(f"i: {i}, len: {len(frame.interblock_regions)}")
-                        if len(frame.interblock_regions) > 1:
-                            print(
-                                frame.interblock_regions[0].overlaps(
-                                    frame.interblock_regions[1]
-                                )
-                            )
+                        # print(f"i: {i}, len: {len(frame.interblock_regions)}")
+                        # if len(frame.interblock_regions) > 1:
+                            # print(
+                            #     frame.interblock_regions[0].overlaps(
+                            #         frame.interblock_regions[1]
+                            #     )
+                            # )
                         if (
                             interblock_point is None
                             or len(frame.interblock_regions) == 0
@@ -292,17 +296,18 @@ from IBSynth.ml.NNforeach import inference
 def interblock_ml(
     parted_circuit: Circuit,
     inclusion_function,
-    model,
-    autoencoder,
-    scaler_loc,
+    # model,
+    # autoencoder,
+    # scaler,
     compiler=None,
     return_error=True,
-    workflow=[
-        ForEachBlockPass(
-            IfThenElsePass(WidthPredicate(3), NOOPPass(), QSearchSynthesisPass()),
-            replace_filter="less-than-multi",
-        )
-    ],
+    workflow = None,
+    # workflow=[
+    #     ForEachBlockPass(
+    #         IfThenElsePass(WidthPredicate(3), NOOPPass(), QSearchSynthesisPass()),
+    #         replace_filter="less-than-multi",
+    #     )
+    # ],
     current_error: float = 0.0,
     error_bound: float = 1E-3
 ) -> Circuit:
@@ -331,7 +336,7 @@ def interblock_ml(
     #         interblocks.append(interblock_subcirc)
     #         frame_circuit.unfold_all()
     
-    # decisions = inference(interblocks, model=model, autoencoder=autoencoder, scaler_loc=scaler_loc)
+    # decisions = inference(interblocks, model=model, autoencoder=autoencoder, scaler=scaler)
     # print(f"Pre ml filtering frames: {len(frames)}")
     # for frame in frames:
     #     new_regions = []
@@ -478,15 +483,19 @@ def interblock_ml(
         compiler = Compiler()
     temp_synth_circ = compiler.compile(
         temp_circ,
-        [
-            NNForEachBlockPass(
-                IfThenElsePass(WidthPredicate(3), NOOPPass(), QSearchSynthesisPass(success_threshold=1E-8)),
-                model=model,
-                autoencoder=autoencoder,
-                scaler_loc=scaler_loc,
-                replace_filter="less-than-multi",
-            )
-        ],
+        workflow=workflow
+        # [
+        #     NNForEachBlockPass(
+        #         [
+        #             SetRandomSeedPass(0),
+        #             IfThenElsePass(WidthPredicate(2), NOOPPass(), QSearchSynthesisPass(success_threshold=1E-8))
+        #         ],
+        #         model=model,
+        #         autoencoder=autoencoder,
+        #         scaler=scaler,
+        #         replace_filter="less-than-multi",
+        #     )
+        # ],
     )
     compiler.close()
     num_interblocks = len([op for op in temp_synth_circ])
@@ -517,7 +526,7 @@ def interblock_ml(
     
     curr_round_error = 0.0
     dont_continue = False
-    for i, (diff, error, location_in_lists) in enumerate(sorted(zip(optimizaiton_res, interblock_errors, locations_in_lists), reverse=True)):
+    for i, (diff, error, location_in_lists) in enumerate(sorted(zip(optimizaiton_res, interblock_errors, locations_in_lists), key=lambda x: x[0], reverse=True)):
         curr_round_error += error
         theoretical_error = calculate_error(current_error, curr_round_error)
         print(f"({theoretical_error}, {diff})", end=" ")
@@ -548,7 +557,7 @@ def interblock_ml(
                     org_frame_interblocks = original_interblocks[target_point_idx]
 
                     for i, interblock_point in enumerate(interblock_points):
-                        print(f"i: {i}, len: {len(frame.interblock_regions)}")
+                        # print(f"i: {i}, len: {len(frame.interblock_regions)}")
                         if len(frame.interblock_regions) > 1:
                             print(
                                 frame.interblock_regions[0].overlaps(

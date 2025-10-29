@@ -82,7 +82,7 @@ class NNForEachBlockPass(BasePass):
         loop_body: WorkflowLike,
         model: nn.Module,
         autoencoder: nn.Module = None,
-        scaler_loc: str = None,
+        scaler = None,
         canonical: bool = True,
         calculate_error_bound: bool = False,
         collection_filter: Callable[[Operation], bool] | None = None,
@@ -170,7 +170,7 @@ class NNForEachBlockPass(BasePass):
 
         self.model = model
         self.autoencoder = autoencoder
-        self.scaler_loc = scaler_loc
+        self.scaler = scaler
         self.canonical = canonical
 
         self.calculate_error_bound = calculate_error_bound
@@ -195,6 +195,7 @@ class NNForEachBlockPass(BasePass):
 
     async def run(self, circuit: Circuit, data: PassData) -> None:
         """Perform the pass's operation, see :class:`BasePass` for more."""
+        stime = time.time()
         # Get the callable replacement filter
         if isinstance(self.replace_filter, str):
             method = self.replace_filter
@@ -264,6 +265,8 @@ class NNForEachBlockPass(BasePass):
             subcircuits.append(subcircuit)
             block_datas.append(block_data)
 
+        first_half_time = time.time() - stime
+
         stime = time.time()
         # print(len(subcircuits))
 
@@ -279,10 +282,10 @@ class NNForEachBlockPass(BasePass):
             valid_subcircs,
             self.model,
             self.autoencoder,
-            self.scaler_loc,
+            self.scaler,
             self.canonical,
         )
-        model_inference_time = time.time() - stime
+        
 
         model_decisions = []
         for i, subcirc in enumerate(subcircuits):
@@ -295,12 +298,13 @@ class NNForEachBlockPass(BasePass):
             else:
                 model_decisions.append(1)
 
-        print("Percent Chose 1:", sum(model_decisions) / len(model_decisions))
+        print("Num Opt, Num Blocks:", sum(model_decisions),  len(model_decisions))
 
         workflows = [
             self.workflow if int(i) == 1 else NOOPPass() for i in model_decisions
         ]
-
+        model_inference_time = time.time() - stime
+        print(f"Model Inference Time: {model_inference_time}")
         stime = time.time()
         # Do the work
         results = await get_runtime().map(
@@ -311,6 +315,9 @@ class NNForEachBlockPass(BasePass):
         )
         bqskit_synthesis_time = time.time() - stime
 
+        print(f"Synthesis Time: {bqskit_synthesis_time}")
+
+        stime = time.time()
         # Unpack results
         completed_subcircuits, completed_block_datas = zip(*results)
 
@@ -343,9 +350,11 @@ class NNForEachBlockPass(BasePass):
         # Replace blocks
         circuit.batch_replace(points, ops)
 
+        last_half_time = time.time() - stime
+
         # Record block data into pass data
         data[self.key].append(completed_block_datas)
-        data[self.key].append((model_inference_time, bqskit_synthesis_time))
+        data[self.key].append((first_half_time, model_inference_time, bqskit_synthesis_time, last_half_time))
         data[self.key].append(model_decisions)
 
         # Record error
@@ -624,7 +633,8 @@ class ClearAllBlockData(BasePass):
                 del data[key]
 
 
-device_name = "cuda" if torch.cuda.is_available() else "cpu"
+# device_name = "cuda" if torch.cuda.is_available() else "cpu"
+device_name = "cpu"
 device = torch.device(device_name)
 
 
@@ -632,9 +642,9 @@ def inference(
     subcircuits: List[Circuit],
     model: BinaryClassifier,
     autoencoder: UnitaryAutoencoder,
-    scaler_loc: str,
+    scaler,
     canonical: bool = True,
-    batch_size: int = 32,  # This parameter is now used for batching
+    batch_size: int = 256,  # This parameter is now used for batching
 ) -> List[int]:
     """
     Runs inference on a list of circuits using the trained classifier and scaler.
@@ -655,34 +665,32 @@ def inference(
     print("Setting models to eval mode...")
     model.eval()
     autoencoder.eval()
-    print("Models are in eval mode. Attempting to load scaler...")
-    scaler = joblib.load(scaler_loc)
-    print("Scaler loaded successfully!")
 
     print("NeRF")
+    autoencoder.to(device)
     # Extract components and device
     nerf = autoencoder.nerf
     encoder = autoencoder.encoder
-    device = next(model.parameters()).device
+    # device = next(model.parameters()).device
 
     print("Loop")
     all_predictions = []
     with torch.no_grad():
         # 2. Loop through the circuits in batches
-        for i in tqdm(range(0, len(subcircuits), batch_size), desc="Inference Batches"):
-            circuit_batch = subcircuits[i : i + batch_size]
-            if not circuit_batch:
-                continue
+        # for i in tqdm(range(0, len(subcircuits), batch_size), desc="Inference Batches"):
+        #     circuit_batch = subcircuits[i : i + batch_size]
+        #     if not circuit_batch:
+        #         continue
 
             # 3. Prepare batched inputs
             # a. Get other features for the batch
             other_features_list = [
-                get_block_fv(circ).to(device) for circ in circuit_batch
+                get_block_fv(circ) for circ in subcircuits
             ]
-            other_features_batch = torch.stack(other_features_list)
+            other_features_batch = torch.stack(other_features_list).to(device)
 
             # b. Get unitary matrices for the batch
-            unitary_list_np = [circ.get_unitary().numpy for circ in circuit_batch]
+            unitary_list_np = [circ.get_unitary().numpy for circ in subcircuits]
             if canonical:
                 unitary_list_np = [canonical_unitary(u) for u in unitary_list_np]
 
@@ -696,6 +704,7 @@ def inference(
 
             # 4. Run batched feature extraction
             x_flat = rearrange(real_input_batch, "b c h w -> b (c h w)")
+            x_flat.to(device)
             nerf_output = nerf(x_flat)
             encoded_batch = encoder(nerf_output)
 

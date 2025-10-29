@@ -4,4 +4,4 @@ models/classifier/*
 
 IBSynth.egg-info
 
-pycache
+__pycache__

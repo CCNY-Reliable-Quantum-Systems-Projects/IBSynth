@@ -7,33 +7,39 @@ import torch
 import datetime
 import statistics
 import numpy as np
+import joblib
 
 from bqskit.ir import Circuit
 from bqskit.compiler import Compiler
 from bqskit.passes import (
     QuickPartitioner,
     QSearchSynthesisPass,
-    ForEachBlockPass,
+    # ForEachBlockPass,
     SetRandomSeedPass,
 )
 
+from IBSynth.interblock.newforeach import NewForEachBlockPass
 from IBSynth.ml.autoencoder import UnitaryAutoencoder
 from IBSynth.ml.decision import BinaryClassifier
 from IBSynth.ml.NNforeach import NNForEachBlockPass
 from IBSynth.utils.benchmarking import count_large_gates
 
-device_name = "cuda" if torch.cuda.is_available() else "cpu"
+# device_name = "cuda" if torch.cuda.is_available() else "cpu"
+device_name = "cpu"
 device = torch.device(device_name)
 
 
 def run_Qsearch(parted_circuit, random_seed=0):
     stime = time.time()
     with Compiler() as compiler:
-        res_parted_circuit = compiler.compile(
+        res_parted_circuit, pass_data = compiler.compile(
             parted_circuit,
-            [SetRandomSeedPass(random_seed), ForEachBlockPass(QSearchSynthesisPass())],
+            [SetRandomSeedPass(random_seed), NewForEachBlockPass(QSearchSynthesisPass())],
+            request_data=True,
         )
     ttime = time.time() - stime
+
+    synth_time = pass_data["ForEachBlockPass_data"][-1]
 
     original_counts = []
     res_counts = []
@@ -41,7 +47,7 @@ def run_Qsearch(parted_circuit, random_seed=0):
         original_counts.append(count_large_gates(org_part))
         res_counts.append(count_large_gates(res_part))
 
-    return res_parted_circuit, (original_counts, res_counts), ttime
+    return res_parted_circuit, (original_counts, res_counts), ttime, synth_time
 
 
 if __name__ == "__main__":
@@ -67,11 +73,12 @@ if __name__ == "__main__":
     NUM_EPOCHS = 100
     CSV_PATH = "data/dataset_multi/data.csv"  # Path to your data CSV
     AUTOENCODER_WEIGHTS_PATH = (
-        "unitary_autoencoder.pth"  # Path to your saved autoencoder
+        "models/autoencoder/unitary_autoencoder copy.pth"  # Path to your saved autoencoder
     )
 
     model_name = "binary_classifier1"
-    scaler_loc = "binary_classifier1.joblib"
+    scaler_loc = "models/classifier/binary_classifier1.joblib"
+    scaler = joblib.load(scaler_loc)
 
     # You need to know the size of the 'other_features' from get_block_fv
     # Let's assume it returns a vector of size 1
@@ -93,16 +100,16 @@ if __name__ == "__main__":
         input_dim=CLASSIFIER_INPUT_DIM, hidden_dims=CLASSIFIER_HIDDEN_DIMS
     ).to(device)
 
-    classifier.load_state_dict(torch.load(model_name + ".pth", map_location=device))
+    classifier.load_state_dict(torch.load("models/classifier/" + model_name + ".pth", map_location=device))
 
     benchmark_data = []
 
     # Saving CSV
-    save_csv_name = f"{date}_{model_name}_regml.csv"
-    save_csv_dir = "data/benchmark_circuits"
+    save_csv_name = f"{date}_{model_name}_regml_tket.csv"
+    save_csv_dir = "data/csvs/ml"
 
     # Benchmark Circuit locs
-    circuit_dir = "data/benchmark_circuits/trans/benchmarks_official"
+    circuit_dir = "data/tket"
 
     # Gather qsearch results from benchmark runs
     circuit_true_actions = {}
@@ -117,8 +124,8 @@ if __name__ == "__main__":
         print(circuit_name)
 
         avg_data_list = []
+        run_results = []
         for i in range(0, num_runs, 1):
-
             # if circuit_name not in circuit_true_actions.keys():
             #     continue
 
@@ -131,7 +138,7 @@ if __name__ == "__main__":
                 parted_circuit = compiler.compile(circuit, [QuickPartitioner()])
             partition_time = pstime - time.time()
 
-            qsearch_res_circ, (org_lgcs, qsearch_res_lgcs), qsearch_time = run_Qsearch(
+            qsearch_res_circ, (org_lgcs, qsearch_res_lgcs), qsearch_time, reg_synth_time = run_Qsearch(
                 parted_circuit, i
             )
 
@@ -164,7 +171,9 @@ if __name__ == "__main__":
 
             print("ML")
             stime = time.time()
+            scompilertime = time.time()
             with Compiler() as compiler:
+                tcompilertime = time.time() - scompilertime
                 ml_opt_circuit, pass_data = compiler.compile(
                     parted_circuit,
                     [
@@ -173,12 +182,14 @@ if __name__ == "__main__":
                             [QSearchSynthesisPass()],
                             model=classifier,
                             autoencoder=autoencoder,
-                            scaler_loc=scaler_loc,
+                            scaler=scaler,
                             calculate_error_bound=True,
                         ),
                     ],
                     request_data=True,
                 )
+                ecompilertime = time.time()
+            ecompilertime = time.time() - ecompilertime
             ml_time = time.time() - stime
             print("time:", ml_time)
  
@@ -251,6 +262,7 @@ if __name__ == "__main__":
                     # print("INCORRECT")
             print("Imperfect Results:", sum(opt_counts))
             print("Perfect Results:", sum(perf_opt_counts))
+            run_results.append(perf_opt_counts)
             # Calc model accuracies
             if len(true_positive_partitions) == 0:
                 TP_mean = 0
@@ -303,6 +315,27 @@ if __name__ == "__main__":
             else:
                 precision = true_positive / (true_positive + false_positive)
 
+            if true_positive + false_negative != 0:
+                sensitivity = true_positive / (true_positive + false_negative)
+            else:
+                sensitivity = 1
+            
+            if true_negative + false_positive != 0:
+                specificity = true_negative / (true_negative + false_positive)
+            else:
+                specificity = 1
+
+            
+            if true_positive + false_positive != 0:
+                ppv = true_positive / (true_positive + false_positive)
+            else:
+                ppv = 1
+
+            if true_negative + false_negative != 0:
+                npv = true_negative / (true_negative + false_negative)
+            else:
+                npv = 1
+
             # Current run data
             run_data = {
                 "Circuit Name": circuit_name,
@@ -310,8 +343,19 @@ if __name__ == "__main__":
                 "qsearch_res": sum(qsearch_res_lgcs),
                 "qsearch_perf_res": sum(perf_qsearch_res_lgcs),
                 "qsearch_time": qsearch_time,
+                "qsearch_synth_time": reg_synth_time,
+                "ml_time": ml_time,
+                "ml_synth_time": split_timing[2],
+                "ml_inference_time": split_timing[1],
                 "imperf_large_gate_count": sum(opt_counts),
                 "perf_large_gate_counts": sum(perf_opt_counts),
+                "accuracy": sum(correctness) / len(correctness),
+                "sensitivity": sensitivity,
+                "specificity": specificity,
+                "ppv": ppv,
+                "npv": npv,
+                "Compiler Time": tcompilertime,
+                "End Compiler Time": ecompilertime
             }
             avg_data_list.append(run_data)
 
@@ -334,6 +378,8 @@ if __name__ == "__main__":
             / num_runs,
             "max_qsearch_time": max([data["qsearch_time"] for data in avg_data_list]),
             "min_qsearch_time": min([data["qsearch_time"] for data in avg_data_list]),
+            "qsearch_synth_time_avg": np.average([data["qsearch_synth_time"] for data in avg_data_list]),
+            "qsearch_synth_time": [data["qsearch_synth_time"] for data in avg_data_list],
             "qsearch_variance": np.sqrt(
                 np.var([data["qsearch_perf_res"] for data in avg_data_list])
             ),
@@ -356,9 +402,14 @@ if __name__ == "__main__":
             "perf_large_gate_counts_std": np.sqrt(
                 np.var([data["perf_large_gate_counts"] for data in avg_data_list])
             ),
-            "ML_time": ml_time,
+            "ml_inference_time": [data["ml_inference_time"] for data in avg_data_list],
+            "ml_inference_time_avg": np.average([data["ml_inference_time"] for data in avg_data_list]),
+            "ml_synth_time": [data["ml_synth_time"] for data in avg_data_list],
+            "ml_synth_time_avg": np.average([data["ml_synth_time"] for data in avg_data_list]),
+            "ML_time": [data["ml_time"] for data in avg_data_list],
+            "ML_time_avg": np.average([data["ml_time"] for data in avg_data_list]),
             "InferenceTime/bqskitTime": split_timing,
-            "accuracy": sum(correctness) / len(correctness),
+            "accuracy": [data["accuracy"] for data in avg_data_list],
             "num_1_choices": sum(pred_classes),
             "num_partitions": len(pred_classes),
             "true_positives": true_positive,
@@ -383,6 +434,16 @@ if __name__ == "__main__":
             "partitions_lgcs_avg": avg_partition_lgcs,
             "partitions_depth_avg": partition_depths_avg,
             "partitions_depth_max": max(partition_depths),
+            "sensitivity": [data["sensitivity"] for data in avg_data_list],
+            "sensitivity_avg": np.average([data["sensitivity"] for data in avg_data_list]),
+            "specificity": [data["specificity"] for data in avg_data_list],
+            "specificity_avg": np.average([data["specificity"] for data in avg_data_list]),
+            "ppv": [data["ppv"] for data in avg_data_list],
+            "ppv_avg": np.average([data["ppv"] for data in avg_data_list]),
+            "npv": [data["npv"] for data in avg_data_list],
+            "npv_avg": np.average([data["npv"] for data in avg_data_list]),
+            "Compiler Time": [data["Compiler Time"] for data in avg_data_list],
+            "End Compiler Time": [data["End Compiler Time"] for data in avg_data_list]
         }
         benchmark_data.append(avg_data)
         data_df = pd.DataFrame(data=benchmark_data)
@@ -390,3 +451,10 @@ if __name__ == "__main__":
             os.path.join(save_csv_dir, save_csv_name),
             index=False,
         )
+
+
+
+        # differences = sum(1 for a, b in zip(run_results[0], run_results[1]) if a != b)
+        # print(f"There are {differences} differences!!!")
+
+    

@@ -9,6 +9,7 @@ from tqdm import tqdm
 from einops import rearrange
 
 from bqskit.ir import Circuit
+from bqskit.ir.gates import XGate
 from bqskit.utils.math import canonical_unitary
 
 from IBSynth.ml.perturbations import generate_unitary_perturbation
@@ -71,9 +72,35 @@ def get_data_from_csv(csv_file_path: str) -> tuple[List[str], List[int]]:
     return blocks, locs, actions
 
 
+
 def get_block_fv(block: Circuit):
+    # (
+    #     sequence_singleqgate_max,
+    #     sequence_singleqgate_min,
+    #     sequence_singleqgate_mean,
+    #     sequence_singleqgate_max_count,
+    #     sequence_singleqgate_min_count,
+    #     sequence_singleqgate_mean_count,
+    # ) = calc_same_qubit_gate_sequence_singleqgate(block)
+    # (
+    #     sequence_multiqgate_max,
+    #     sequence_multiqgate_min,
+    #     sequence_multiqgate_mean,
+    #     sequence_multiqgate_max_count,
+    #     sequence_multiqgate_min_count,
+    #     sequence_multiqgate_mean_count,
+    # ) = calc_same_qubit_gate_sequence_multiqgate(block)
+
+    # if XGate() in block.gate_set:
+    #     x_gates = block.gate_counts[XGate()]
+    # else:
+    #     x_gates = 0
 
     return torch.tensor([count_large_gates(block)], dtype=torch.float32, device=device)
+
+    # return torch.tensor([count_large_gates(block), sequence_singleqgate_max, sequence_singleqgate_max_count, sequence_multiqgate_mean, sequence_multiqgate_max_count], dtype=torch.float32, device=device)
+
+
 
 
 class UnitaryDataset3Qubit(Dataset):
@@ -424,3 +451,177 @@ class FVDataset3QubitParallel(Dataset):
         perturbed_fv = torch.cat((encoded_perturbed, other_features), dim=0)
 
         return perturbed_fv, label
+
+
+
+
+def get_sequence_length_single_qubit_gate(circuit: Circuit, start_point):
+    circ_dag = circuit._dag
+
+    sequence_value = 1  # Start at 1 because current point is 2 qubit
+
+    target_qubits = set(circuit.get_operation(start_point).location)
+
+    successors = list(circuit.next(start_point))
+
+    successors = [point for point in successors if point[0] - start_point[0] == 1]
+
+    already_visited = []
+
+    while len(successors) > 0:
+        target_point = successors.pop(0)
+
+        if target_point in already_visited:
+            continue
+
+        already_visited.append(target_point)
+        target_op_loc = set(circuit.get_operation(target_point).location)
+
+        if len(target_op_loc) >= 2:
+            if target_op_loc.issubset(target_qubits):
+                sequence_value += 1
+                curr_successors = circuit.next(target_point)
+
+                curr_successors = [
+                    point
+                    for point in curr_successors
+                    if point[0] - target_point[0] == 1
+                ]
+
+                successors = successors + list(curr_successors)
+            else:
+                continue
+        else:
+            next_points = list(circuit.next(target_point))
+
+            if len(next_points) == 0:
+                continue
+
+            next_point = next_points[0]
+            next_op = circuit.get_operation(next_point)
+
+            if len(next_op.location) > 1 and next_point[0] - target_point[0] == 1:
+                successors.append(next_point)
+    return sequence_value
+
+
+def calc_same_qubit_gate_sequence_singleqgate(circuit: Circuit):
+    circ_copy = circuit.copy()
+    circ_copy.unfold_all()
+    circ_dag = circ_copy._dag
+    sequence_lengths = []
+
+    for point in circ_dag.keys():
+        op = circ_copy.get_operation(point)
+        # print(op.location)
+        if len(op.location) > 1:
+            sequence_lengths.append(
+                get_sequence_length_single_qubit_gate(circ_copy, point)
+            )
+    if len(sequence_lengths) == 0:
+        return 0, 0, 0, 0, 0, 0
+    curr_max, curr_min, curr_mean = (
+        max(sequence_lengths),
+        min(sequence_lengths),
+        sum(sequence_lengths) / len(sequence_lengths),
+    )
+
+    max_count = sequence_lengths.count(curr_max)
+    min_count = sequence_lengths.count(curr_min)
+    avg_count = sequence_lengths.count(round(curr_mean))
+
+    return curr_max, curr_min, curr_mean, max_count, min_count, avg_count
+
+
+def get_sequence_length_multi_qubit_gate(circuit: Circuit, start_point):
+    circ_dag = circuit._dag
+
+    sequence_value = 1  # Start at 1 because current point is 2 qubit
+
+    target_qubits = set(circuit.get_operation(start_point).location)
+
+    successors = list(circuit.next(start_point))
+
+    successors = [point for point in successors if point[0] - start_point[0] == 1]
+
+    already_visited = []
+
+    while len(successors) > 0:
+        target_point = successors.pop(0)
+
+        if target_point in already_visited:
+            continue
+
+        already_visited.append(target_point)
+        target_op_loc = set(circuit.get_operation(target_point).location)
+
+        if len(target_op_loc) >= 2:
+            if target_op_loc.issubset(target_qubits):
+                sequence_value += 1
+                curr_successors = circuit.next(target_point)
+
+                curr_successors = [
+                    point
+                    for point in curr_successors
+                    if point[0] - target_point[0] == 1
+                ]
+
+                successors = successors + list(curr_successors)
+            else:
+                curr_successors = circuit.next(target_point)
+
+                curr_successors = [
+                    point
+                    for point in curr_successors
+                    if (point[0] - target_point[0] == 1)
+                    and any(
+                        [
+                            qubit in target_qubits
+                            for qubit in circuit.get_operation(point).location
+                        ]
+                    )
+                ]
+                successors = successors + list(curr_successors)
+        else:
+            next_points = list(circuit.next(target_point))
+
+            if len(next_points) == 0:
+                continue
+
+            next_point = next_points[0]
+            next_op = circuit.get_operation(next_point)
+
+            if len(next_op.location) > 1 and next_point[0] - target_point[0] == 1:
+                successors.append(next_point)
+    return sequence_value
+
+
+def calc_same_qubit_gate_sequence_multiqgate(circuit: Circuit):
+    circ_copy = circuit.copy()
+    circ_copy.unfold_all()
+    circ_dag = circ_copy._dag
+    sequence_lengths = []
+
+    for point in circ_dag.keys():
+        op = circ_copy.get_operation(point)
+        # print(op.location)
+        if len(op.location) > 1:
+            sequence_lengths.append(
+                get_sequence_length_multi_qubit_gate(circ_copy, point)
+            )
+
+    if len(sequence_lengths) == 0:
+        return 0, 0, 0, 0, 0, 0
+
+    curr_max, curr_min, curr_mean = (
+        max(sequence_lengths),
+        min(sequence_lengths),
+        sum(sequence_lengths) / len(sequence_lengths),
+    )
+
+    max_count = sequence_lengths.count(curr_max)
+    min_count = sequence_lengths.count(curr_min)
+    avg_count = sequence_lengths.count(round(curr_mean))
+
+    return curr_max, curr_min, curr_mean, max_count, min_count, avg_count
+

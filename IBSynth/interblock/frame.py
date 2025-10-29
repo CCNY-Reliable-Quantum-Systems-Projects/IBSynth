@@ -401,7 +401,9 @@ class CircuitFrame:
                             CircuitPoint(cycle, location[0])
                         )
                     except:
-                        print()
+                        # print()
+                        subcircuit_added = True
+                        continue
                     subcircuit_added = True
                 continue
 
@@ -411,10 +413,12 @@ class CircuitFrame:
             new_op_point = CircuitPoint(op_cycle, op.location[0])
 
             new_gate_registry[new_op_point] = block_point
-            try:
+            if block_point in list(new_block_region_points.keys()):
                 new_block_region_points[block_point].append(new_op_point)
-            except:
-                print()
+            # try:
+            #     new_block_region_points[block_point].append(new_op_point)
+            # except:
+            #     print("", end="")
             if len(self.interblock_regions) > 0:
                 interblock_overlaps = [
                     interblock_region.overlaps(point)
@@ -558,9 +562,9 @@ def process_target_point(args):
 
     if best_interblock_frame:
         best_interblock_frame.reduce_frame()
-        print(
-            f"Best Interblock Frame Scores: {best_interblock_frame.interblock_scores}"
-        )
+        # print(
+        #     # f"Best Interblock Frame Scores: {best_interblock_frame.interblock_scores}"
+        # )
         return best_interblock_frame
 
     return None  # Return None if no frame was found
