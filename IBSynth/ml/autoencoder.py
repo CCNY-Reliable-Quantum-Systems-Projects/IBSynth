@@ -70,7 +70,6 @@ class UnitaryAutoencoder(nn.Module):
             self.nerf = None
             encoder_input_dim = original_input_dim
 
-        # --- 🧱 Encoder Definition ---
         encoder_layers = []
         in_dim = encoder_input_dim
         for h_dim in hidden_dims:
@@ -82,7 +81,6 @@ class UnitaryAutoencoder(nn.Module):
         encoder_layers.append(nn.Linear(in_dim, latent_dim))
         self.encoder = nn.Sequential(*encoder_layers)
 
-        # --- 🧱 Decoder Definition ---
         # The decoder architecture mirrors the encoder
         decoder_layers = []
         in_dim = latent_dim

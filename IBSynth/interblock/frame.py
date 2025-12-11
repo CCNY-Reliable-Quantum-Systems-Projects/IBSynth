@@ -205,6 +205,10 @@ class CircuitFrame:
         """
         Rebuilds the frame's circuit, excluding the specified points, and
         correctly recalculates all associated metadata like regions and registries.
+
+        ToDo: Make faster
+        1. Can we purely remove the operations at those points in place? (not creating a new object?)
+        2. If we must recreate a new object is there a faster way to do postprocessing?
         """
         if not remove_points:
             return
@@ -500,6 +504,17 @@ async def construct_frames_parallel(
 
     return interblock_frames
 
+def construct_frames(
+    parted_circuit: Circuit, target_points: list[CircuitPoint], max_qubit = 7
+) -> List[CircuitFrame]:
+
+    tasks = [(parted_circuit, tp) for tp in target_points]
+    
+    results = [process_target_point(task) for task in tasks]
+
+    interblock_frames = [frame for frame in results if frame is not None and len(frame.interblock_regions) > 0 and frame.circuit.num_qudits <= 7]
+
+    return interblock_frames
 
 def check_connection(
     parted_circuit: Circuit,

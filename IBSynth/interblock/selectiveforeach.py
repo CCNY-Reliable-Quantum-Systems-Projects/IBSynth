@@ -61,7 +61,6 @@ class SelectiveForEachBlockPass(BasePass):
         self,
         loop_body: WorkflowLike,
         selective_function: function,
-        canonical: bool = True,
         calculate_error_bound: bool = False,
         collection_filter: Callable[[Operation], bool] | None = None,
         replace_filter: ReplaceFilterFn | str = "always",
@@ -144,7 +143,6 @@ class SelectiveForEachBlockPass(BasePass):
             )
 
         self.selective_function = selective_function
-        self.canonical = canonical
 
         self.calculate_error_bound = calculate_error_bound
         self.collection_filter = collection_filter or default_collection_filter
