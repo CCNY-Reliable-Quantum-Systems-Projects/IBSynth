@@ -23,6 +23,7 @@ def calculate_error(error1, error2):
 
 def interblock(
     parted_circuit: Circuit,
+    inclusion_function,
     compiler: Compiler | None = None,
     return_error=True,
     workflow=[
@@ -56,50 +57,6 @@ def interblock(
 
     frames = resolve_all_frames(frames, parted_circuit)
     raf_time = time.time() - stime
-    # ===================================================================
-    # START: GATE CONSERVATION CHECK
-    # ===================================================================
-    # 1. Count every single elementary gate in the original circuit.
-    original_total_count = sum(_count_gates_in_block(op) for op in parted_circuit)
-
-    # 2. Identify all original blocks that are covered by the final, resolved frames.
-    points_in_frames = set()
-    for f in frames:
-        points_in_frames.update(f.block_points)
-
-    # 3. Count the gates ONLY in the blocks that were NOT covered by any frame.
-    gates_in_uncovered_blocks = 0
-    for point in parted_circuit._dag.keys():
-        op = parted_circuit.get_operation(point)
-        if point not in points_in_frames:
-            gates_in_uncovered_blocks += _count_gates_in_block(op)
-
-    # 4. Count all the gates that are currently inside the final, resolved frames.
-    #    We use `len(f.circuit)` as it represents the total elementary gates after processing.
-    total_gates_in_frames = sum(len(f.circuit) for f in frames)
-
-    # 5. The expected total is the sum of gates from the frames and the uncovered blocks.
-    #    This number SHOULD equal the original total.
-    expected_final_count = total_gates_in_frames + gates_in_uncovered_blocks
-
-    # print("\n--- GATE CONSERVATION CHECK ---")
-    # print(f"Original Total Gates: {original_total_count}")
-    # print(f"Expected Final Gates (Frames + Uncovered): {expected_final_count}")
-    # print(f" -> Gates accounted for in all resolved frames: {total_gates_in_frames}")
-    # print(f" -> Gates in original blocks not in any frame: {gates_in_uncovered_blocks}")
-    print("Frame Lengths:", len(frames))
-    if original_total_count != expected_final_count:
-        discrepancy = original_total_count - expected_final_count
-        print(
-            f"\n!!! DIAGNOSIS: {discrepancy} gates were lost during frame processing.\n"
-        )
-    else:
-        print(
-            "\n>>> DIAGNOSIS: Gate count is conserved. The bug is in the final assembly loop.\n"
-        )
-    # ===================================================================
-    # END: GATE CONSERVATION CHECK
-    # ===================================================================
 
     print("Checking number of interblocks")
     interblock_counts = [

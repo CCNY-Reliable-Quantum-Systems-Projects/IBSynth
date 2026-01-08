@@ -91,16 +91,12 @@ class CircuitFrame:
                 self._gate_registry[op_point] = block_point
 
                 if block_point == target_point:
-                    if i == 0:
-                        surround_points.append(op_point)
-                    if i == 1:
-                        surround_points.append(op_point)
-                    if i == 2:
-                        surround_points.append(None)
-                        surround_points.append(op_point)
-                    if i > 2:
-                        surround_points[2] = surround_points[-1]
-                        surround_points[-1] = op_point
+                    if len(op.location) > 1:
+                        if len(surround_points) == 0:
+                            surround_points.append(op_point)
+                            surround_points.append(op_point)
+                        else:
+                            surround_points[1] = op_point
 
                     # print(f"Surround Points for {target_point}: {surround_points}")
 
@@ -486,20 +482,15 @@ async def construct_frames_parallel(
     parted_circuit: Circuit, target_points: list[CircuitPoint]
 ) -> List[CircuitFrame]:
 
-    # Create a list of arguments for each process
-    # Each item is a tuple (parted_circuit, target_point)
     tasks = [(parted_circuit, tp) for tp in target_points]
 
-    # Use a number of processes up to the number of CPU cores
     num_processes = cpu_count()
 
     print(f"Starting parallel processing with {num_processes} cores...")
     with Pool(processes=num_processes) as pool:
-        # map() applies the function to each item in the tasks iterable
-        # and returns a list of the results in order.
         results = pool.map(process_target_point, tasks)
 
-    # Filter out the None results for points that didn't generate a frame
+    # Don't include None results
     interblock_frames = [frame for frame in results if frame is not None and len(frame.interblock_regions) > 0]
 
     return interblock_frames
