@@ -13,6 +13,7 @@ def count_large_gates(circuit_like: Operation | Circuit | list[Operation]):
             num_large_gates += operation.count(gate)
     elif isinstance(circuit_like, Circuit):
         circuit = circuit_like.copy()
+        circuit.set_params(circuit_like.params)
         circuit.unfold_all()
         num_large_gates = 0
         for gate in circuit.gate_set:

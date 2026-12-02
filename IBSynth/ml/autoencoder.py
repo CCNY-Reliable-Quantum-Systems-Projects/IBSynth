@@ -3,11 +3,10 @@ import torch
 from torch import nn, Tensor
 from einops import rearrange
 from torch import cos, sin, stack, tensor, pi
-
+import math
 
 # We will reuse your NeRFEmbedding class as it is
 class NeRFEmbedding(nn.Module):
-    """Encodes scalar values into a higher-dimensional space."""
 
     def __init__(self, L: int) -> None:
         super().__init__()

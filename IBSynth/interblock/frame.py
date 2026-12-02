@@ -53,7 +53,6 @@ class CircuitFrame:
             self.interblock_regions,
             self.interblock_scores,
         ) = self.append_blocks_and_interblock(block_points, blocks, target_point)
-        # self.reduce_frame()
 
     def append_blocks_and_interblock(
         self,
@@ -79,6 +78,7 @@ class CircuitFrame:
 
             block_circ = block.gate._circuit.copy()
             block_circ.set_params(block.params)
+            block_circ.unfold_all()
 
             # Append per operation to maintain appropriate regions
             for i, op in enumerate(block_circ):
@@ -98,7 +98,6 @@ class CircuitFrame:
                         else:
                             surround_points[1] = op_point
 
-                    # print(f"Surround Points for {target_point}: {surround_points}")
 
             block_regions[block_point] = circuit.get_region(block_regions[block_point])
 
@@ -106,13 +105,7 @@ class CircuitFrame:
 
         interblock_regions = []
         interblock_scores = []
-        # if surround_points[0] == surround_points[1]:
-        #     interblock_region = circuit.surround(surround_points[0], num_qudits=3)
-        #     if interblock_region.num_qudits == 3 and circuit.is_valid_region(interblock_region):
-        #         interblock_regions.append(interblock_region)
-        #         interblock_scores.append(score_frame_interblock(circuit, interblock_region))
 
-        # else:
         while len(surround_points) != 0:
             surround_point = surround_points.pop(0)
             if surround_point is None:
@@ -128,10 +121,8 @@ class CircuitFrame:
                 interblock_region_score = score_frame_interblock(
                     circuit, interblock_region
                 )
-                # print(f"Interblock Region found: {interblock_region_score}")
                 interblock_scores.append(interblock_region_score)
             else:
-                # print("I Region Skipped")
                 continue
 
             for i, region in enumerate(interblock_regions):
@@ -139,18 +130,13 @@ class CircuitFrame:
                     continue
 
                 if interblock_region.overlaps(region):
-                    # print("Interblocks Overlap")
                     if interblock_scores[i] > interblock_scores[-1]:
-                        # print("Popped")
                         interblock_regions.pop()
                         interblock_scores.pop()
                         break
                     else:
-                        # print("Noned")
                         interblock_regions[i] = None
                         interblock_scores[i] = None
-            # print(f"surround point len: {len(surround_points)}")
-            # print(f"Interblock scores: {interblock_scores}")
         interblock_regions = [
             interblock_region
             for interblock_region in interblock_regions
@@ -162,13 +148,6 @@ class CircuitFrame:
             if interblock_score is not None
         ]
 
-        # print("Overlapping in original appending")
-        # print(interblock_scores)
-        # for i, interblock_region in enumerate(interblock_regions):
-        # for j, interblock_region1 in enumerate(interblock_regions[i:]):
-        # print(interblock_region.overlaps(interblock_region1), end=" ")
-        # print()
-        # print(f"Final Scores for {target_point}: {interblock_scores}")
         return circuit, block_regions, interblock_regions, interblock_scores
 
     def reduce_frame(self):
@@ -248,12 +227,8 @@ class CircuitFrame:
                                 interblock_idx_to_keep = i
                                 best_score = self.interblock_scores[i]
                     temp_interblocks_points[interblock_idx_to_keep].append(new_point)
-                # for i, interblock_region in enumerate(self.interblock_regions):
 
-                #     if interblock_region.overlaps(point):
-                #         temp_interblocks_points[i].append(new_point)
 
-        # Now, commit the new state
         self.circuit = new_circuit
         self._gate_registry = new_gate_registry
 
@@ -270,7 +245,6 @@ class CircuitFrame:
 
         # Rebuild interblock_region
         if temp_interblocks_points:
-            # self.interblock_region = self.circuit.get_region(temp_interblocks_points)
             self.interblock_regions = []
             self.interblock_scores = []
             for temp_interblock_points in temp_interblocks_points:
@@ -289,91 +263,21 @@ class CircuitFrame:
             self.interblock_regions = []
             self.interblock_scores = []
 
-    # def replace_region(self, region, subcircuit, location):
-    #     new_circuit = Circuit(self.circuit.num_qudits)
-    #     new_gate_registry = {}
 
-    #     # Temporary storage for points belonging to each region after removal
-    #     # The key is the original block_point, value is a list of new CircuitPoints
-    #     temp_block_points_map = {bp: [] for bp in self.block_points}
-    #     temp_interblocks_points = [[] for _ in self.interblock_regions]
 
-    #     subcircuit_added = False
-    #     qubits_passed = {qubit: False for qubit in location}
-    #     for point, _ in self.circuit._dag.items():
-    #         if region.overlaps(point):
-    #             qubits_passed[point[1]] = True
-    #             all_qubits_passed = all([qbool for _, qbool in qubits_passed.items()])
-    #             if not subcircuit_added and all_qubits_passed:
-    #                 new_circuit.append_circuit(subcircuit, location)
-    #                 subcircuit_added = True
-    #             continue
 
-    #         original_block_point = self._gate_registry.get(point)
-    #         if original_block_point is None:
-    #             # This case should ideally not happen, but as a safeguard:
-    #             continue
 
-    #         op = self.circuit.get_operation(point)
-    #         new_cycle_index = new_circuit.append(op)
-    #         new_point = CircuitPoint(new_cycle_index, point[1])
 
-    #         # Update registry and temporary point lists
-    #         new_gate_registry[new_point] = original_block_point
-    #         if original_block_point in [val for val in temp_block_points_map.values()]:
-    #             temp_block_points_map[original_block_point].append(new_point)
 
-    #         if len(self.interblock_regions) > 0:
-    #             for i, interblock_region in enumerate(self.interblock_regions):
-    #                 if interblock_region.overlaps(point):
-    #                     temp_interblocks_points[i].append(new_point)
 
-    #     # Now, commit the new state
-    #     self.circuit = new_circuit
-    #     self._gate_registry = new_gate_registry
 
-    #     # Rebuild block_regions and block_points from scratch
-    #     new_block_regions = {}
-    #     new_block_points = []
-    #     for block_point, points_list in temp_block_points_map.items():
-    #         if points_list:  # Only keep blocks that still have gates
-    #             try:
-    #                 new_block_regions[block_point] = self.circuit.get_region(points_list)
-    #                 new_block_points.append(block_point)
-    #             except:
-    #                 continue
 
-    #     self.block_points = new_block_points
-    #     self.block_regions = new_block_regions
 
-    #     # Rebuild interblock_region
-    #     if temp_interblocks_points:
-    #         # self.interblock_region = self.circuit.get_region(temp_interblocks_points)
-    #         self.interblock_regions = []
-    #         self.interblock_scores = []
-    #         for temp_interblock_points in temp_interblocks_points:
-    #             temp_region = self.circuit.get_region(temp_interblock_points)
-    #             if temp_region.empty:
-    #                 continue
-    #             score = score_frame_interblock(new_circuit, temp_region)
-    #             self.interblock_regions.append(temp_region)
-    #             self.interblock_scores.append(score)
 
-    #     else:
-    #         # If no interblock gates remain, the region becomes invalid
-    #         self.interblock_regions = []
-    #         self.interblock_scores = []
 
     def replace_region(self, region: CircuitRegion, subcircuit: Circuit, location):
         region_qubits = region.location
-        # max_front_cycle = region.min_cycle
-        # min_end_cycle = region.max_cycle
 
-        # for region_qubit in region_qubits:
-        #     if region[region_qubit][0] > max_front_cycle:
-        #         max_front_cycle = region[region_qubit][0]
-        #     if region[region_qubit][1] < min_end_cycle:
-        #         min_end_cycle = region[region_qubit][1]
 
         new_circuit = Circuit(self.circuit.num_qudits)
         subcircuit_added = False
@@ -401,7 +305,6 @@ class CircuitFrame:
                             CircuitPoint(cycle, location[0])
                         )
                     except:
-                        # print()
                         subcircuit_added = True
                         continue
                     subcircuit_added = True
@@ -415,10 +318,6 @@ class CircuitFrame:
             new_gate_registry[new_op_point] = block_point
             if block_point in list(new_block_region_points.keys()):
                 new_block_region_points[block_point].append(new_op_point)
-            # try:
-            #     new_block_region_points[block_point].append(new_op_point)
-            # except:
-            #     print("", end="")
             if len(self.interblock_regions) > 0:
                 interblock_overlaps = [
                     interblock_region.overlaps(point)
@@ -436,13 +335,8 @@ class CircuitFrame:
                         new_op_point
                     )
 
-            # for i, interblock_region in enumerate(self.interblock_regions):
-            #     if interblock_region.overlaps(point):
-            #         new_interblock_region_points[i].append(new_op_point)
         self.circuit = new_circuit
         self._gate_registry = new_gate_registry
-        # if not subcircuit_added:
-        # print("BIG PROBLEM")
         new_block_regions = {}
         new_block_points = []
         for block_point, op_points in new_block_region_points.items():
@@ -467,7 +361,6 @@ class CircuitFrame:
                     new_circuit, new_interblock_region
                 )
             except:
-                # print("Force Continued")
                 continue
             new_interblock_regions.append(new_interblock_region)
             new_interblock_scores.append(new_interblock_score)
@@ -486,7 +379,6 @@ async def construct_frames_parallel(
 
     num_processes = cpu_count()
 
-    print(f"Starting parallel processing with {num_processes} cores...")
     with Pool(processes=num_processes) as pool:
         results = pool.map(process_target_point, tasks)
 
@@ -568,9 +460,6 @@ def process_target_point(args):
 
     if best_interblock_frame:
         best_interblock_frame.reduce_frame()
-        # print(
-        #     # f"Best Interblock Frame Scores: {best_interblock_frame.interblock_scores}"
-        # )
         return best_interblock_frame
 
     return None  # Return None if no frame was found
@@ -595,7 +484,6 @@ def resolve_all_frames(frames: List[CircuitFrame], parted_circuit: Circuit):
             point_to_frames_map[point].append(frame)
 
     for point, frame_group in point_to_frames_map.items():
-        # print("Resolving overlapping frames func")
         resolve_overlapping_frames(point, frame_group, parted_circuit)
 
     return frames
@@ -639,7 +527,6 @@ def resolve_overlapping_frames(
 
                 frame_cycle_searches[frame_qubit] = None
         cycle_searches.append(frame_cycle_searches)
-        # print("frame", frame_cycle_searches)
 
     gates_to_remove = [[] for _ in frames]
     for op in overlap_subcircuit:
@@ -656,13 +543,8 @@ def resolve_overlapping_frames(
                 [True if cycles[loc] is None else False for loc in op_loc_frame]
             )
 
-            # gate_not_in_frame.append(op_not_in_region)
 
             if op_not_in_region:
-                # print("op_not_in_region")
-                # print(frame.block_regions[overlap_point])
-                # print(cycles)
-                # print(op_loc_frame)
 
                 op_points_in_frames.append(None)
                 op_in_interblock.append(False)
@@ -676,13 +558,11 @@ def resolve_overlapping_frames(
             )
 
             if op_point_in_frame is None:
-                # print("op_point_in_frame is None")
                 op_points_in_frames.append(None)
                 op_in_interblock.append(False)
                 continue
 
             op_points_in_frames.append(op_point_in_frame)
-            # print(cycles)
             for loc in op_loc_frame:
                 cycles[loc] = tuple((op_point_in_frame[0] + 1, cycles[loc][1]))
 
@@ -711,7 +591,6 @@ def resolve_overlapping_frames(
         counter_op_in_interblock = Counter(op_in_interblock)
 
         if counter_op_in_interblock[True] > 1:
-            # op_in_interblock_frame_idxs = [frames.index(frame) for i, frame in enumerate(frames) if op_in_interblock[i] is True]
 
             max_score_idx = interblock_avg_scores.index(max(interblock_avg_scores))
 
@@ -747,7 +626,6 @@ def resolve_overlapping_frames(
         if len(gates_to_remove[i]) == 0:
             continue
         else:
-            # print(len(gates_to_remove), "being removed from frame", i)
             frame.remove_points(gates_to_remove[i])
 
 

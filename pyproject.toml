@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 name = "IBSynth"
 version = "0.0.1"
 authors = [
-  { name="Christian Rasmussen", email="crasmus000@citymail.cuny.edu" },
+  { name="Christian Rasmussen", email="crasmussen@ccny.cuny.edu" },
 ]
 description = "Layer-based synthesis algorithm which also leverages ML"
 

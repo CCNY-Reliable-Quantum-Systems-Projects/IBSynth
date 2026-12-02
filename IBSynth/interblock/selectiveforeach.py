@@ -269,7 +269,6 @@ class SelectiveForEachBlockPass(BasePass):
 
             # Mark Blocks to be Replaced
             if replace_filter(subcircuit, op):
-                # _logger.debug(f'Replacing block {i}.')
                 points.append(CircuitPoint(cycle, op.location[0]))
                 ops.append(
                     Operation(
@@ -293,8 +292,6 @@ class SelectiveForEachBlockPass(BasePass):
 
         # Record error
         data.update_error_mul(error_sum)
-        # if self.calculate_error_bound:
-        # _logger.debug(f'New circuit error is {data.error}.')
 
 
 def default_collection_filter(op: Operation) -> bool:
@@ -403,13 +400,10 @@ def _less_than_fn_respecting(
     the model."""
     if isinstance(old.gate, CircuitGate):
         if not _is_respecting(old.gate._circuit, old.location, model):
-            # if not _is_respecting(new, old.location, model):
-            # _logger.debug("New block doesn't respect model.")
 
             return True
 
         if not _is_respecting(new, old.location, model):
-            # _logger.debug("New block doesn't respect model.")
             return False
 
     return fn(new, old)
@@ -425,12 +419,9 @@ def _less_than_fn_respecting_fully(
     the model."""
     if isinstance(old.gate, CircuitGate):
         if not _is_respecting(old.gate._circuit, old.location, model, True):
-            # if not _is_respecting(new, old.location, model, True):
-            #     _logger.debug("New block doesn't respect model.")
             return True
 
         if not _is_respecting(new, old.location, model, True):
-            # _logger.debug("New block doesn't respect model.")
             return False
 
     return fn(new, old)

@@ -4,7 +4,6 @@ def gen_incl_point_func(point_to_include):
             return True
         else:
             return False
-        # return True
 
     return incl_func
 

@@ -1,7 +1,17 @@
 data/*
-models/autoencoder/*
-models/classifier/*
+models/autoencoder/old/
+models/classifier/old/
 
 IBSynth.egg-info
 
 __pycache__
+
+# Local credentials and environment overrides.
+.env
+.env.*
+!.env.example
+etc/
+.DS_Store
+third_party/
+.vscode/
+*.bak

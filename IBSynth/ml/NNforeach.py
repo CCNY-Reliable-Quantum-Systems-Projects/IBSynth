@@ -268,7 +268,6 @@ class NNForEachBlockPass(BasePass):
         first_half_time = time.time() - stime
 
         stime = time.time()
-        # print(len(subcircuits))
 
         valid_subcircs = []
         valid_indices = []
@@ -277,7 +276,6 @@ class NNForEachBlockPass(BasePass):
                 valid_subcircs.append(subcirc)
                 valid_indices.append(index)
 
-        print("Doing inference")
         part_model_decisions = inference(
             valid_subcircs,
             self.model,
@@ -298,13 +296,11 @@ class NNForEachBlockPass(BasePass):
             else:
                 model_decisions.append(1)
 
-        print("Num Opt, Num Blocks:", sum(model_decisions),  len(model_decisions))
 
         workflows = [
             self.workflow if int(i) == 1 else NOOPPass() for i in model_decisions
         ]
         model_inference_time = time.time() - stime
-        print(f"Model Inference Time: {model_inference_time}")
         stime = time.time()
         # Do the work
         results = await get_runtime().map(
@@ -315,7 +311,6 @@ class NNForEachBlockPass(BasePass):
         )
         bqskit_synthesis_time = time.time() - stime
 
-        print(f"Synthesis Time: {bqskit_synthesis_time}")
 
         stime = time.time()
         # Unpack results
@@ -331,7 +326,6 @@ class NNForEachBlockPass(BasePass):
 
             # Mark Blocks to be Replaced
             if replace_filter(subcircuit, op):
-                # _logger.debug(f'Replacing block {i}.')
                 points.append(CircuitPoint(cycle, op.location[0]))
                 ops.append(
                     Operation(
@@ -359,8 +353,6 @@ class NNForEachBlockPass(BasePass):
 
         # Record error
         data.update_error_mul(error_sum)
-        # if self.calculate_error_bound:
-        # _logger.debug(f'New circuit error is {data.error}.')
 
 
 def default_collection_filter(op: Operation) -> bool:
@@ -469,13 +461,10 @@ def _less_than_fn_respecting(
     the model."""
     if isinstance(old.gate, CircuitGate):
         if not _is_respecting(old.gate._circuit, old.location, model):
-            # if not _is_respecting(new, old.location, model):
-            # _logger.debug("New block doesn't respect model.")
 
             return True
 
         if not _is_respecting(new, old.location, model):
-            # _logger.debug("New block doesn't respect model.")
             return False
 
     return fn(new, old)
@@ -491,12 +480,9 @@ def _less_than_fn_respecting_fully(
     the model."""
     if isinstance(old.gate, CircuitGate):
         if not _is_respecting(old.gate._circuit, old.location, model, True):
-            # if not _is_respecting(new, old.location, model, True):
-            #     _logger.debug("New block doesn't respect model.")
             return True
 
         if not _is_respecting(new, old.location, model, True):
-            # _logger.debug("New block doesn't respect model.")
             return False
 
     return fn(new, old)
@@ -633,7 +619,6 @@ class ClearAllBlockData(BasePass):
                 del data[key]
 
 
-# device_name = "cuda" if torch.cuda.is_available() else "cpu"
 device_name = "cpu"
 device = torch.device(device_name)
 
@@ -661,29 +646,17 @@ def inference(
         List[int]: A list of binary predictions (0 or 1) for each input circuit.
     """
     # 1. Set models to evaluation mode and load the scaler
-    print("model eval")
-    print("Setting models to eval mode...")
     model.eval()
     autoencoder.eval()
 
-    print("NeRF")
     autoencoder.to(device)
     # Extract components and device
     nerf = autoencoder.nerf
     encoder = autoencoder.encoder
-    # device = next(model.parameters()).device
 
-    print("Loop")
     all_predictions = []
     with torch.no_grad():
-        # 2. Loop through the circuits in batches
-        # for i in tqdm(range(0, len(subcircuits), batch_size), desc="Inference Batches"):
-        #     circuit_batch = subcircuits[i : i + batch_size]
-        #     if not circuit_batch:
-        #         continue
 
-            # 3. Prepare batched inputs
-            # a. Get other features for the batch
             other_features_list = [
                 get_block_fv(circ) for circ in subcircuits
             ]
@@ -727,85 +700,17 @@ def inference(
     return all_predictions
 
 
-# def inference(
-#     subcircuits: List[Circuit],
-#     model: BinaryClassifier,
-#     autoencoder: UnitaryAutoencoder,
-#     scaler_loc: str,
-#     canonical: bool = True,
-#     batch_size: int = 32 # This parameter is no longer used but kept for API consistency
-# ) -> List[int]:
-#     """
-#     Runs inference on a list of circuits using the trained classifier.
 
-#     This function processes each circuit individually to generate a feature vector,
-#     which is then fed into the classifier to obtain a binary prediction.
 
-#     Args:
-#         subcircuits (List[Circuit]): A list of BQSKit Circuit objects to classify.
-#         model (BinaryClassifier): The trained classifier model.
-#         autoencoder (UnitaryAutoencoder): The trained autoencoder model used for
-#                                           feature extraction.
-#         canonical (bool, optional): If True, applies canonicalization to the
-#                                     unitary matrix before encoding. Defaults to True.
-#         batch_size (int, optional): This parameter is no longer used due to the
-#                                     one-by-one processing methodology but is kept
-#                                     for API consistency.
 
-#     Returns:
-#         List[int]: A list of binary predictions (0 or 1) for each input circuit.
-#     """
-#     # 1. Set models to evaluation mode to disable dropout, etc.
-#     model.eval()
-#     autoencoder.eval()
 
-#     # Extract the feature extraction components from the autoencoder
-#     nerf = autoencoder.nerf
-#     encoder = autoencoder.encoder
-#     device = next(model.parameters()).device
 
-#     all_feature_vectors = []
-#     print("Constructing feature vectors for inference...")
-#     with torch.no_grad():  # Disable gradient calculations for inference
-#         # 2. Loop through each circuit one-by-one to build its feature vector
-#         for circ in subcircuits:
-#             # a. Get additional features
-#             other_features = get_block_fv(circ).to(device)
 
-#             # b. Get and process the unitary matrix
-#             unitary_np = circ.get_unitary().numpy
-#             if canonical:
-#                 unitary_np = canonical_unitary(unitary_np)
 
-#             # c. Convert unitary to a 2-channel real tensor
-#             complex_tensor = torch.from_numpy(unitary_np).to(dtype=torch.cfloat, device=device)
-#             real_input_tensor = torch.stack([complex_tensor.real, complex_tensor.imag], dim=0).float()
 
-#             # d. Add a batch dimension of 1 for model processing
-#             batched_tensor = real_input_tensor.unsqueeze(0)
 
-#             # e. Flatten the tensor *before* passing it to NeRF
-#             x_flat = rearrange(batched_tensor, 'b c h w -> b (c h w)')
-#             nerf_output = nerf(x_flat)
-#             encoded_output = encoder(nerf_output)
 
-#             # f. Remove the batch dimension
-#             encoded_unitary = encoded_output.squeeze(0)
 
-#             # g. Concatenate features to create the final vector
-#             final_fv = torch.cat((encoded_unitary, other_features), dim=0)
-#             all_feature_vectors.append(final_fv)
 
-#     # 3. Check if any feature vectors were created
-#     if not all_feature_vectors:
-#         return []
 
-#     # 4. Batch Prediction
-#     # Stack all individual feature vectors into a single tensor for efficient prediction
-#     features_batch = torch.stack(all_feature_vectors)
-#     with torch.no_grad():
-#         outputs = model(features_batch)
-#         probabilities = torch.sigmoid(outputs)
-#         predictions = (probabilities > 0.5).int()
 
-#     return predictions.cpu().numpy().flatten().tolist()
